@@ -1,6 +1,6 @@
-# SakuraOS 议题看板（Orca Plugin）
+# Orca GitHub 议题看板（`orca-issues-board`）
 
-一个为 [Orca](https://orca.app) 打造的本地扩展插件，用于在右侧面板与底部状态栏中实时查看 GitHub Issues 列表、融合展示 Antigravity 后台助手的修改过程与验证结果，并支持直接浏览私有仓库议题正文、附图与一键交互。
+一个为 [Orca](https://orca.app) 打造的侧栏与状态栏扩展插件，用于在 Orca 内实时查看任意 GitHub 仓库的 Issues 列表、融合展示后台助手的修改过程与验证结果，并支持直接浏览私有仓库议题正文、附图与一键交互。
 
 ## 核心功能
 
@@ -9,7 +9,7 @@
 - **修改过程与验证记录回溯**：完整展示执行计划清单、改动文件、验证与构建记录、修改过程时间线与评论讨论；支持「仅看改动与验证」快捷筛选。
 - **便捷交互与导航**：
   - 点击顶部状态统计卡片或筛选标签，自动回到对应状态的议题列表；
-  - 一键聚焦运行中的 Antigravity 窗口、恢复历史对话或打开对应工作区；
+  - 一键聚焦运行中的后台助手窗口、恢复历史对话或打开对应工作区；
   - 一键触发自动巡检任务；
   - 带二次确认与留言的「标记为已解决」关闭议题操作；
   - 内置纯内存只读「示例预览」模式，不影响真实仓库数据。
@@ -17,7 +17,7 @@
 ## 目录结构
 
 ```text
-sakura-issues-board/
+orca-issues-board/
 ├── orca-plugin.json          # Orca 插件清单与权限/配置声明
 ├── tsconfig.json             # TypeScript 编译检查配置
 ├── src/
@@ -47,28 +47,28 @@ sakura-issues-board/
 ### 作为开发插件加载
 
 ```bash
-orca plugin dev load ./sakura-issues-board
+orca plugin dev load ./orca-issues-board
 ```
 
 ### 运行测试与校验
 
 ```bash
 node --check panel/app.js
-orca plugin test ./sakura-issues-board
-orca plugin validate ./sakura-issues-board
+orca plugin test .
+orca plugin validate .
 ```
 
 ### 插件配置项
 
-可在 Orca 插件设置中按需调整：
+可在 Orca 插件设置中按需修改为任意 GitHub 仓库与 Bot：
 
-| 配置项 | 默认值 | 说明 |
-| :--- | :--- | :--- |
-| `repo` | `LMLXN/sakura-os` | 监控的目标 GitHub 仓库（`owner/repo`） |
-| `botName` | `情侣空间构建` | 关联查询任务与执行记录的 Orca 助手名 |
-| `pollIntervalSeconds` | `60` | 状态栏自动刷新间隔（15–600 秒） |
-| `showClosedByDefault` | `true` | 是否在默认列表中包含已解决议题 |
+| 配置项 | 说明 |
+| :--- | :--- |
+| `repo` | 监控的目标 GitHub 仓库（`owner/repo` 格式） |
+| `botName` | 关联查询任务与执行记录的 Orca 助手名称 |
+| `pollIntervalSeconds` | 状态栏自动刷新间隔（15–600 秒） |
+| `showClosedByDefault` | 是否在默认列表中包含已解决议题 |
 
 ## 版本发布流程
 
-推送符合语义化版本的标签（`vX.Y.Z`）将自动触发 `.github/workflows/release.yml`，完成校验、打包可安装的 `.zip` / `.tar.gz` 压缩包与 `SHA256SUMS.txt`，并创建对应的 GitHub Release。
+推送符合语义化版本的标签（`vX.Y.Z`）将自动触发 `.github/workflows/release.yml`，完成校验、打包可安装的 `orca-issues-board-vX.Y.Z.zip` / `.tar.gz` 压缩包与 `SHA256SUMS.txt`，并创建对应的 GitHub Release。

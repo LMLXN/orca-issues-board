@@ -55,15 +55,15 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${{ steps.meta.outputs.tag }}"
-          STAGE="dist-release/sakura-issues-board"
+          STAGE="dist-release/orca-issues-board"
           mkdir -p "$STAGE"
           cp orca-plugin.json tsconfig.json README.md "$STAGE/"
           cp -r src panel "$STAGE/"
 
           mkdir -p dist-assets
-          (cd dist-release && zip -r "../dist-assets/sakura-issues-board-${TAG}.zip" sakura-issues-board)
-          tar -czf "dist-assets/sakura-issues-board-${TAG}.tar.gz" -C dist-release sakura-issues-board
-          (cd dist-assets && sha256sum "sakura-issues-board-${TAG}.zip" "sakura-issues-board-${TAG}.tar.gz" > SHA256SUMS.txt)
+          (cd dist-release && zip -r "../dist-assets/orca-issues-board-${TAG}.zip" orca-issues-board)
+          tar -czf "dist-assets/orca-issues-board-${TAG}.tar.gz" -C dist-release orca-issues-board
+          (cd dist-assets && sha256sum "orca-issues-board-${TAG}.zip" "orca-issues-board-${TAG}.tar.gz" > SHA256SUMS.txt)
           ls -la dist-assets
 
       - name: Publish GitHub Release
@@ -74,29 +74,29 @@ jobs:
           set -euo pipefail
           TAG="${{ steps.meta.outputs.tag }}"
           NOTES_FILE="docs/releases/${TAG}.md"
-          TITLE="SakuraOS 议题看板 ${TAG}"
+          TITLE="Orca GitHub 议题看板 ${TAG}"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             if [ -f "$NOTES_FILE" ]; then
               gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES_FILE"
             fi
             gh release upload "$TAG" \
-              "dist-assets/sakura-issues-board-${TAG}.zip" \
-              "dist-assets/sakura-issues-board-${TAG}.tar.gz" \
+              "dist-assets/orca-issues-board-${TAG}.zip" \
+              "dist-assets/orca-issues-board-${TAG}.tar.gz" \
               "dist-assets/SHA256SUMS.txt" \
               --clobber
           else
             if [ -f "$NOTES_FILE" ]; then
               gh release create "$TAG" \
-                "dist-assets/sakura-issues-board-${TAG}.zip" \
-                "dist-assets/sakura-issues-board-${TAG}.tar.gz" \
+                "dist-assets/orca-issues-board-${TAG}.zip" \
+                "dist-assets/orca-issues-board-${TAG}.tar.gz" \
                 "dist-assets/SHA256SUMS.txt" \
                 --title "$TITLE" \
                 --notes-file "$NOTES_FILE"
             else
               gh release create "$TAG" \
-                "dist-assets/sakura-issues-board-${TAG}.zip" \
-                "dist-assets/sakura-issues-board-${TAG}.tar.gz" \
+                "dist-assets/orca-issues-board-${TAG}.zip" \
+                "dist-assets/orca-issues-board-${TAG}.tar.gz" \
                 "dist-assets/SHA256SUMS.txt" \
                 --title "$TITLE" \
                 --generate-notes
