@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SakuraOS 议题看板</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <div class="topbar-row">
+        <div class="repo-group">
+          <button id="repoLinkBtn" class="repo-pill" type="button" title="在浏览器打开 GitHub 议题页面">
+            <span class="repo-dot" id="syncDot" aria-hidden="true"></span>
+            <span id="repoName" class="repo-name">LMLXN/sakura-os</span>
+            <span class="ext-arrow" aria-hidden="true">↗</span>
+          </button>
+          <span id="syncMeta" class="sync-meta">等待同步</span>
+        </div>
+        <div class="topbar-actions">
+          <button id="demoToggleBtn" class="btn btn-ghost btn-sm" type="button" title="切换纯静态示例预览，不影响真实数据">
+            示例预览
+          </button>
+          <button id="sweepBtn" class="btn btn-secondary btn-sm" type="button" title="立即运行议题自动巡检">
+            巡检
+          </button>
+          <button id="refreshBtn" class="btn btn-secondary btn-sm" type="button" title="刷新 GitHub 议题与 Antigravity 进度">
+            刷新
+          </button>
+        </div>
+      </div>
+
+      <div id="demoBanner" class="banner banner-demo" hidden>
+        <div class="banner-text">
+          <strong>演示示例模式</strong> · 以下为纯内存静态示例数据，用于预览完整看板与修改过程，不会影响真实 GitHub 仓库。
+        </div>
+        <button id="exitDemoBtn" class="btn btn-ghost btn-xs" type="button">返回真实数据</button>
+      </div>
+
+      <div id="errorBanner" class="banner banner-error" hidden></div>
+      <div id="toastBanner" class="banner banner-toast" hidden></div>
+
+      <div class="stats-strip" id="statsStrip" role="group" aria-label="议题状态统计"></div>
+
+      <div class="controls-row">
+        <div class="search-wrap">
+          <input
+            id="searchInput"
+            class="search-input"
+            type="search"
+            placeholder="搜索编号、标题、标签或处理进展…"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button id="clearSearchBtn" class="search-clear" type="button" hidden aria-label="清空搜索">×</button>
+        </div>
+      </div>
+
+      <nav class="filter-tabs" id="filterTabs" role="tablist" aria-label="按状态筛选议题"></nav>
+    </header>
+
+    <main id="workspaceGrid" class="workspace-grid">
+      <section id="listPane" class="list-pane" aria-label="议题列表">
+        <div id="issueList" class="issue-list"></div>
+      </section>
+
+      <section id="detailPane" class="detail-pane" aria-label="议题详情与修改过程">
+        <div id="detailContent" class="detail-content"></div>
+      </section>
+    </main>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

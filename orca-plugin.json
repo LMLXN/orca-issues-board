@@ -1,0 +1,96 @@
+{
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "sakura-issues-board",
+  "name": "SakuraOS 议题看板",
+  "version": "1.0.0",
+  "description": "在 Orca 内查看 GitHub Issues 列表与融合处理状态，点开任意议题即可查看 Antigravity 的完整修改过程、改动文件、验证记录与最终结果，并支持一键聚焦窗口、触发巡检与关闭议题。",
+  "author": {
+    "name": "Local Custom"
+  },
+  "license": "MIT",
+  "pluginApi": 1,
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "main": "src/worker.ts",
+  "capabilities": [
+    { "kind": "storage:own" },
+    { "kind": "settings:own" },
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" },
+    { "kind": "agent:read" },
+    { "kind": "agent:launch" },
+    { "kind": "history:read" }
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "issues-board",
+        "title": "GitHub 议题看板",
+        "icon": "bug",
+        "entry": "panel/index.html",
+        "ui": "html"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "issues-status",
+        "text": "议题 --",
+        "icon": "bug",
+        "tone": "neutral",
+        "tooltip": "SakuraOS GitHub 议题看板 · 点击刷新议题与处理进度",
+        "command": "sakuraIssues.refresh"
+      }
+    ],
+    "commands": [
+      {
+        "id": "sakuraIssues.refresh",
+        "title": "刷新 GitHub 议题列表"
+      },
+      {
+        "id": "sakuraIssues.triggerSweep",
+        "title": "立即运行议题自动巡检"
+      }
+    ],
+    "events": [
+      { "on": "agent.status.changed" }
+    ],
+    "settings": [
+      {
+        "key": "repo",
+        "title": "监控的 GitHub 仓库",
+        "description": "填写 owner/repo 格式的仓库地址，默认监控 SakuraOS 仓库。",
+        "type": "string",
+        "default": "LMLXN/sakura-os",
+        "placeholder": "LMLXN/sakura-os",
+        "maxLength": 120
+      },
+      {
+        "key": "botName",
+        "title": "关联 Orca 助手名称",
+        "description": "用于关联查询 Orca 任务项与 Antigravity 后台助手执行记录的 Bot 名称。",
+        "type": "string",
+        "default": "情侣空间构建",
+        "placeholder": "情侣空间构建",
+        "maxLength": 80
+      },
+      {
+        "key": "pollIntervalSeconds",
+        "title": "状态栏自动刷新间隔（秒）",
+        "description": "后台定时同步 GitHub 议题与处理状态的间隔，范围 15 到 600 秒。",
+        "type": "integer",
+        "default": 60,
+        "minimum": 15,
+        "maximum": 600
+      },
+      {
+        "key": "showClosedByDefault",
+        "title": "默认显示已解决关闭的议题",
+        "description": "开启后列表默认包含已关闭的议题，方便随时回看修改过程与最终结果。",
+        "type": "boolean",
+        "default": true
+      }
+    ]
+  }
+}
