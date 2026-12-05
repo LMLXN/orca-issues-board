@@ -27,6 +27,7 @@ import {
   parseGhHtmlImageUrls,
   parseGhIssueDetailJson,
   parseGhIssuesJson,
+  parseGhReposJson,
   parseWorkerReadPageJson,
   parseWorkerShowJson
 } from '../src/parsers'
@@ -523,6 +524,30 @@ test('validates safe image URLs and matches GitHub private attachment UUIDs to s
     fromJson
   )
   assert.equal(matched, extracted[0])
+})
+
+test('parses gh repo list JSON cleanly and skips invalid names', () => {
+  const repos = parseGhReposJson(
+    JSON.stringify([
+      {
+        nameWithOwner: 'LMLXN/sakura-os',
+        description: 'SakuraOS',
+        isPrivate: true,
+        pushedAt: '2026-12-05T02:00:00Z'
+      },
+      {
+        nameWithOwner: 'LMLXN/orca-issues-board',
+        description: 'Orca plugin',
+        isPrivate: true,
+        updatedAt: '2026-12-05T05:00:00Z'
+      },
+      { nameWithOwner: 'bad repo name', description: 'invalid', isPrivate: false }
+    ])
+  )
+  assert.equal(repos.length, 2)
+  assert.equal(repos[0].nameWithOwner, 'LMLXN/sakura-os')
+  assert.equal(repos[0].isPrivate, true)
+  assert.equal(repos[1].nameWithOwner, 'LMLXN/orca-issues-board')
 })
 
 test('filters pre-flight env probes, splits desktop/mobile verifications, and aggregates retries by latest status', () => {

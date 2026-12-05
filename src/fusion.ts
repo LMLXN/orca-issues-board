@@ -218,7 +218,8 @@ export function matchIssueToOrca(
   issue: GitHubIssue,
   repo: string,
   items: readonly OrcaItemSummary[],
-  works: readonly OrcaWorkEntry[]
+  works: readonly OrcaWorkEntry[],
+  allowLooseMatch = true
 ): IssueMatchResult | null {
   const sortedItems = sortItemsByRecency(items)
   const sortedWorks = sortWorksByRecency(works)
@@ -231,7 +232,7 @@ export function matchIssueToOrca(
     const dispatchLink = pickPrimaryDispatchLink(item)
     const work =
       findWorkForDispatch(dispatchLink, sortedWorks) ??
-      findFallbackWorkForIssue(issue, repo, targetUrls, sortedWorks)
+      (allowLooseMatch ? findFallbackWorkForIssue(issue, repo, targetUrls, sortedWorks) : null)
     const dispatchId = dispatchLink ? dispatchLink.latest || dispatchLink.ref : work?.dispatchId ?? null
     return { reason, item, work, dispatchId, dispatchLink }
   }
@@ -239,6 +240,16 @@ export function matchIssueToOrca(
   // Priority 1: Exact GitHub Issue URL in item links or fields
   const urlItem = sortedItems.find((item) => itemHasExactUrl(item, targetUrls))
   if (urlItem) return resolveItemMatch('url', urlItem)
+
+  // When browsing a repo other than the auto-managed repo, stop after exact URL matching
+  // to avoid falsely associating another project's #1 / similar title with unrelated Orca items.
+  if (!allowLooseMatch) {
+    const urlWork = sortedWorks.find((w) => targetUrls.some((u) => w.title.toLowerCase().includes(u)))
+    if (urlWork) {
+      return { reason: 'url', item: null, work: urlWork, dispatchId: urlWork.dispatchId, dispatchLink: null }
+    }
+    return null
+  }
 
   // Priority 2a: Explicit #number or URL in Item title/description/link titles
   const numItem = sortedItems.find((item) => itemMentionsIssueNumber(item, issue.number, repo))
@@ -370,10 +381,11 @@ export function buildFusedIssues(
   items: readonly OrcaItemSummary[],
   works: readonly OrcaWorkEntry[],
   liveAgents: readonly LiveAgentInfo[] = [],
-  _liveWorkspaces: readonly LiveWorkspaceInfo[] = []
+  _liveWorkspaces: readonly LiveWorkspaceInfo[] = [],
+  allowLooseMatch = true
 ): FusedIssueSummary[] {
   const fused = issues.map((issue): FusedIssueSummary => {
-    const match = matchIssueToOrca(issue, repo, items, works)
+    const match = matchIssueToOrca(issue, repo, items, works, allowLooseMatch)
     const fusedStatus = computeFusedStatus(issue, match, liveAgents)
     const linked: LinkedProgressPreview | null = match
       ? {

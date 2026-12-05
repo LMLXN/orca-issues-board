@@ -114,6 +114,62 @@ test('does not confuse #1 with #10 or false-match boilerplate SakuraOS titles', 
   assert.equal(hit2.reason, 'title-similarity')
 })
 
+test('disables loose #number and title matching when browsing another repository', () => {
+  const otherIssue = makeIssue({
+    number: 1,
+    title: '拍立得剪贴手账胶带居中错位修复',
+    url: 'https://github.com/LMLXN/orca-issues-board/issues/1'
+  })
+  const sakuraItem = makeItem({
+    number: 10,
+    title: '修复 #1 拍立得剪贴手账胶带居中错位问题',
+    links: [
+      {
+        kind: 'url',
+        ref: 'https://github.com/LMLXN/sakura-os/issues/1',
+        latest: null,
+        title: null,
+        state: null,
+        startedAt: null,
+        settledAt: null,
+        reportSubject: null,
+        reportBody: null,
+        reason: null,
+        pr: null
+      }
+    ]
+  })
+
+  // Loose match disabled for non-auto repo -> must NOT match SakuraOS's #1 item
+  const noCrossHit = matchIssueToOrca(otherIssue, 'LMLXN/orca-issues-board', [sakuraItem], [], false)
+  assert.equal(noCrossHit, null)
+
+  // Exact URL match for the other repo still works even when allowLooseMatch is false
+  const exactOtherItem = makeItem({
+    number: 11,
+    title: '其他仓库精确链接任务',
+    links: [
+      {
+        kind: 'url',
+        ref: 'https://github.com/LMLXN/orca-issues-board/issues/1',
+        latest: null,
+        title: null,
+        state: null,
+        startedAt: null,
+        settledAt: null,
+        reportSubject: null,
+        reportBody: null,
+        reason: null,
+        pr: null
+      }
+    ]
+  })
+  const exactHit = matchIssueToOrca(otherIssue, 'LMLXN/orca-issues-board', [sakuraItem, exactOtherItem], [], false)
+  assert.ok(exactHit)
+  assert.equal(exactHit.reason, 'url')
+  assert.equal(exactHit.item?.number, 11)
+})
+
 test('computes all five fused statuses accurately', () => {
   const openIssue = makeIssue({ number: 1, state: 'OPEN' })
   const closedIssue = makeIssue({ number: 2, state: 'CLOSED' })

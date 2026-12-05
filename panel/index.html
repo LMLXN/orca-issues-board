@@ -11,24 +11,54 @@
     <header class="topbar">
       <div class="topbar-row">
         <div class="repo-group">
-          <button id="repoLinkBtn" class="repo-pill" type="button" title="在浏览器打开 GitHub 议题页面">
-            <span class="repo-dot" id="syncDot" aria-hidden="true"></span>
-            <span id="repoName" class="repo-name">LMLXN/sakura-os</span>
-            <span class="ext-arrow" aria-hidden="true">↗</span>
-          </button>
+          <div class="repo-switcher-wrap">
+            <button id="repoSwitcherBtn" class="repo-pill" type="button" aria-haspopup="listbox" aria-expanded="false" title="点击切换要查看的 GitHub 仓库">
+              <span class="repo-dot" id="syncDot" aria-hidden="true"></span>
+              <span id="repoName" class="repo-name">LMLXN/sakura-os</span>
+              <span class="repo-caret" aria-hidden="true">▾</span>
+            </button>
+            <button id="repoLinkBtn" class="repo-ext-btn" type="button" title="在浏览器打开当前仓库的 GitHub 议题页面" aria-label="在 GitHub 打开当前仓库">
+              ↗
+            </button>
+          </div>
           <span id="syncMeta" class="sync-meta">等待同步</span>
         </div>
         <div class="topbar-actions">
           <button id="demoToggleBtn" class="btn btn-ghost btn-sm" type="button" title="切换纯静态示例预览，不影响真实数据">
             示例预览
           </button>
-          <button id="sweepBtn" class="btn btn-secondary btn-sm" type="button" title="立即运行议题自动巡检">
+          <button id="sweepBtn" class="btn btn-secondary btn-sm" type="button" title="立即运行自动巡检（仅针对当前项目仓库）">
             巡检
           </button>
-          <button id="refreshBtn" class="btn btn-secondary btn-sm" type="button" title="刷新 GitHub 议题与 Antigravity 进度">
+          <button id="refreshBtn" class="btn btn-secondary btn-sm" type="button" title="刷新当前仓库的 GitHub 议题与进度">
             刷新
           </button>
         </div>
+      </div>
+
+      <div id="repoMenu" class="repo-menu" hidden role="dialog" aria-label="切换 GitHub 仓库">
+        <div class="repo-menu-head">
+          <span class="repo-menu-title">切换查看的 GitHub 仓库</span>
+          <button id="refreshReposBtn" class="btn btn-ghost btn-xs" type="button">刷新列表</button>
+        </div>
+        <form id="customRepoForm" class="repo-custom-row">
+          <input
+            id="customRepoInput"
+            class="search-input repo-custom-input"
+            type="text"
+            placeholder="输入任意 owner/repo 回车切换…"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button id="customRepoBtn" class="btn btn-primary btn-xs" type="submit">切换</button>
+        </form>
+        <div id="repoMenuList" class="repo-menu-list" role="listbox" aria-label="可选 GitHub 仓库"></div>
+        <div id="repoMenuHint" class="repo-menu-hint">自动修改仅针对当前项目仓库，切换仓库不会更改自动巡检目标。</div>
+      </div>
+
+      <div id="repoScopeBanner" class="banner banner-scope" hidden>
+        <div id="repoScopeText" class="banner-text"></div>
+        <button id="returnAutoRepoBtn" class="btn btn-secondary btn-xs" type="button">切回主仓库</button>
       </div>
 
       <div id="demoBanner" class="banner banner-demo" hidden>

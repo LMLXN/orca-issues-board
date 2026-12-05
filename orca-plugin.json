@@ -3,7 +3,7 @@
   "execution": "trusted-worker",
   "id": "sakura-issues-board",
   "name": "Orca GitHub 议题看板",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "在 Orca 内查看 GitHub Issues 列表与融合处理状态，点开任意议题即可查看 Antigravity 的完整修改过程、改动文件、验证记录与最终结果，并支持一键聚焦窗口、触发巡检与关闭议题。",
   "author": {
     "name": "Local Custom"

@@ -40,15 +40,30 @@
     busyAction: null,
     toastText: '',
     toastTimer: null,
-    imageCache: new Map(), // key `${issueNumber}:${url}` -> { status, dataUrl, error }
-    lightbox: null // { dataUrl, alt, issueUrl }
+    imageCache: new Map(), // key `${repo}#${issueNumber}:${url}` -> { status, dataUrl, error }
+    lightbox: null, // { dataUrl, alt, issueUrl }
+    repoMenuOpen: false,
+    repos: [],
+    reposLoading: false,
+    reposError: null
   };
 
   const els = {
+    repoSwitcherBtn: document.getElementById('repoSwitcherBtn'),
     repoLinkBtn: document.getElementById('repoLinkBtn'),
     repoName: document.getElementById('repoName'),
     syncDot: document.getElementById('syncDot'),
     syncMeta: document.getElementById('syncMeta'),
+    repoMenu: document.getElementById('repoMenu'),
+    refreshReposBtn: document.getElementById('refreshReposBtn'),
+    customRepoForm: document.getElementById('customRepoForm'),
+    customRepoInput: document.getElementById('customRepoInput'),
+    customRepoBtn: document.getElementById('customRepoBtn'),
+    repoMenuList: document.getElementById('repoMenuList'),
+    repoMenuHint: document.getElementById('repoMenuHint'),
+    repoScopeBanner: document.getElementById('repoScopeBanner'),
+    repoScopeText: document.getElementById('repoScopeText'),
+    returnAutoRepoBtn: document.getElementById('returnAutoRepoBtn'),
     demoToggleBtn: document.getElementById('demoToggleBtn'),
     exitDemoBtn: document.getElementById('exitDemoBtn'),
     sweepBtn: document.getElementById('sweepBtn'),
@@ -368,7 +383,8 @@
   }
 
   function requestIssueImage(imgToken, ctx, forceRetry) {
-    const cacheKey = `${ctx.issueNumber}:${imgToken.url}`;
+    const repoKey = (ui.snapshot && ui.snapshot.repo) || 'default';
+    const cacheKey = `${repoKey}#${ctx.issueNumber}:${imgToken.url}`;
     const existing = ui.imageCache.get(cacheKey);
     if (!forceRetry && existing && (existing.status === 'loading' || existing.status === 'loaded')) {
       return;
@@ -450,7 +466,8 @@
   }
 
   function buildImageCardNode(imgToken, ctx) {
-    const cacheKey = `${ctx.issueNumber}:${imgToken.url}`;
+    const repoKey = (ui.snapshot && ui.snapshot.repo) || 'default';
+    const cacheKey = `${repoKey}#${ctx.issueNumber}:${imgToken.url}`;
     const slot = h('div', {
       className: 'issue-img-card',
       dataset: { imgKey: cacheKey }
@@ -588,10 +605,79 @@
     closeLightbox();
   }
 
+  function renderRepoMenu() {
+    const snap = ui.snapshot;
+    const activeRepo = (snap && snap.repo) || 'LMLXN/sakura-os';
+    const autoRepo = (snap && snap.autoRepo) || activeRepo;
+
+    els.repoSwitcherBtn.setAttribute('aria-expanded', ui.repoMenuOpen ? 'true' : 'false');
+    els.repoSwitcherBtn.classList.toggle('open', ui.repoMenuOpen);
+    els.repoMenu.hidden = !ui.repoMenuOpen;
+    if (!ui.repoMenuOpen) return;
+
+    els.refreshReposBtn.disabled = ui.reposLoading;
+    els.refreshReposBtn.textContent = ui.reposLoading ? '刷新中…' : '刷新列表';
+    els.customRepoBtn.disabled = ui.busyAction === 'selectRepo';
+    els.repoMenuHint.textContent = `自动巡检与代码修改仅针对 ${autoRepo}；切换仓库仅用于快速查看议题。`;
+
+    clearEl(els.repoMenuList);
+    if (ui.reposLoading && ui.repos.length === 0) {
+      els.repoMenuList.appendChild(h('div', { className: 'repo-menu-empty', text: '正在读取你的 GitHub 仓库列表…' }));
+      return;
+    }
+
+    if (ui.reposError && ui.repos.length === 0) {
+      els.repoMenuList.appendChild(h('div', { className: 'repo-menu-empty', text: `读取仓库列表失败：${ui.reposError}` }));
+      return;
+    }
+
+    if (ui.repos.length === 0) {
+      els.repoMenuList.appendChild(h('div', { className: 'repo-menu-empty', text: '暂未读到仓库，可直接上方输入 owner/repo 切换。' }));
+      return;
+    }
+
+    for (const item of ui.repos) {
+      const isCurrent = item.nameWithOwner.toLowerCase() === activeRepo.toLowerCase();
+      const badges = [];
+      if (item.isAutoManaged) {
+        badges.push(h('span', { className: 'repo-tag repo-tag-auto', text: '自动修改' }));
+      }
+      if (!item.isCustom) {
+        badges.push(h('span', { className: 'repo-tag', text: item.isPrivate ? '私有' : '公开' }));
+      }
+      if (isCurrent) {
+        badges.push(h('span', { className: 'repo-check', text: '✓' }));
+      }
+
+      const row = h(
+        'button',
+        {
+          type: 'button',
+          role: 'option',
+          'aria-selected': isCurrent ? 'true' : 'false',
+          className: `repo-option${isCurrent ? ' active' : ''}`,
+          disabled: ui.busyAction === 'selectRepo',
+          onclick: () => void handleSelectRepo(item.nameWithOwner)
+        },
+        [
+          h('div', { className: 'repo-option-top' }, [
+            h('span', { className: 'repo-option-name', text: item.nameWithOwner }),
+            h('span', { className: 'repo-option-badges' }, badges)
+          ]),
+          item.description ? h('div', { className: 'repo-option-desc', text: item.description }) : null
+        ]
+      );
+      els.repoMenuList.appendChild(row);
+    }
+  }
+
   function renderTopbar() {
     const snap = ui.snapshot;
     const repo = (snap && snap.repo) || 'LMLXN/sakura-os';
+    const autoRepo = (snap && snap.autoRepo) || repo;
+    const isAutoRepo = !snap || snap.isAutoManagedRepo !== false;
     els.repoName.textContent = repo;
+    els.sweepBtn.title = `立即运行自动巡检（自动修改仅针对 ${autoRepo}）`;
 
     els.syncDot.className = 'repo-dot';
     if (ui.demoMode) {
@@ -612,6 +698,16 @@
     els.demoToggleBtn.classList.toggle('active', ui.demoMode);
     els.demoToggleBtn.textContent = ui.demoMode ? '退回真实' : '示例预览';
     els.demoBanner.hidden = !ui.demoMode;
+
+    const showScopeBanner = Boolean(!ui.demoMode && snap && !isAutoRepo);
+    els.repoScopeBanner.hidden = !showScopeBanner;
+    if (showScopeBanner) {
+      els.repoScopeText.textContent = `当前仅浏览 ${repo} · 自动修改仍仅针对 ${autoRepo}`;
+      els.returnAutoRepoBtn.textContent = `切回 ${autoRepo.split('/').pop() || autoRepo}`;
+      els.returnAutoRepoBtn.disabled = ui.busyAction === 'selectRepo';
+    }
+
+    renderRepoMenu();
 
     if (snap && snap.error && !ui.demoMode) {
       els.errorBanner.textContent = `同步 GitHub 议题失败：${snap.error}`;
@@ -870,10 +966,15 @@
         ])
       );
     } else {
+      const snap = ui.snapshot;
+      const isAutoRepo = !snap || snap.isAutoManagedRepo !== false;
+      const autoRepo = (snap && snap.autoRepo) || 'LMLXN/sakura-os';
       cardChildren.push(
         h('div', {
           className: 'muted-note',
-          text: '这条议题目前还没有关联的 Antigravity 处理记录。点击上方「立即处理」即可让自动巡检接单处理。'
+          text: isAutoRepo
+            ? '这条议题目前还没有关联的 Antigravity 处理记录。点击上方「立即处理」即可让自动巡检接单处理。'
+            : `当前正在浏览其他仓库的议题（自动巡检与修改仅针对 ${autoRepo}），可以直接在上方查看议题正文、附图与讨论。`
         })
       );
     }
@@ -1308,7 +1409,8 @@
       )
     ];
 
-    if (issue.state === 'OPEN' && detail.fusedStatus !== 'working') {
+    const isAutoRepo = !ui.snapshot || ui.snapshot.isAutoManagedRepo !== false;
+    if (issue.state === 'OPEN' && detail.fusedStatus !== 'working' && isAutoRepo) {
       actionButtons.push(
         h(
           'button',
@@ -1599,10 +1701,100 @@
     }
   }
 
+  async function loadRepos(forceRefresh) {
+    ui.reposLoading = true;
+    ui.reposError = null;
+    renderRepoMenu();
+    try {
+      const res = await window.orca.plugin.request('issues.listRepos', {
+        forceRefresh: Boolean(forceRefresh),
+        demo: ui.demoMode
+      });
+      ui.repos = Array.isArray(res && res.repos) ? res.repos : [];
+      ui.reposError = (res && res.error) || null;
+    } catch (err) {
+      ui.reposError = err && err.message ? err.message : '读取仓库列表失败';
+    } finally {
+      ui.reposLoading = false;
+      renderRepoMenu();
+    }
+  }
+
+  function toggleRepoMenu(next) {
+    const open = typeof next === 'boolean' ? next : !ui.repoMenuOpen;
+    ui.repoMenuOpen = open;
+    renderRepoMenu();
+    if (open) {
+      void loadRepos(ui.repos.length === 0);
+    }
+  }
+
+  async function handleSelectRepo(rawRepo) {
+    const target = String(rawRepo || '').trim();
+    if (!target) return;
+    if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(target)) {
+      showToast('请输入合法的仓库名，格式为 owner/repo（例如 LMLXN/sakura-os）');
+      return;
+    }
+
+    ui.repoMenuOpen = false;
+    ui.busyAction = 'selectRepo';
+    ui.filter = 'all';
+    ui.search = '';
+    els.searchInput.value = '';
+    clearSelection();
+    renderAll();
+
+    try {
+      const snap = await window.orca.plugin.request('issues.selectRepo', {
+        repo: target,
+        demo: ui.demoMode
+      });
+      ui.snapshot = snap;
+      els.customRepoInput.value = '';
+      if (snap && snap.error) {
+        showToast(`切换仓库失败：${snap.error}`);
+      } else {
+        const hint = snap && snap.isAutoManagedRepo === false ? '（仅查看，自动修改仍针对主项目）' : '';
+        showToast(`已切换到 ${target}${hint}`);
+      }
+    } catch (err) {
+      showToast(`切换仓库失败：${err && err.message ? err.message : String(err)}`);
+    } finally {
+      ui.busyAction = null;
+      renderAll();
+    }
+  }
+
   // Event bindings
+  els.repoSwitcherBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    toggleRepoMenu();
+  });
+
+  els.refreshReposBtn.addEventListener('click', () => {
+    void loadRepos(true);
+  });
+
+  els.customRepoForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    void handleSelectRepo(els.customRepoInput.value);
+  });
+
+  els.returnAutoRepoBtn.addEventListener('click', () => {
+    const autoRepo = (ui.snapshot && ui.snapshot.autoRepo) || 'LMLXN/sakura-os';
+    void handleSelectRepo(autoRepo);
+  });
+
   els.repoLinkBtn.addEventListener('click', () => {
     const repo = (ui.snapshot && ui.snapshot.repo) || 'LMLXN/sakura-os';
     safeOpenGitHubUrl(`https://github.com/${repo}/issues`);
+  });
+
+  document.addEventListener('click', (ev) => {
+    if (!ui.repoMenuOpen) return;
+    if (els.repoMenu.contains(ev.target) || els.repoSwitcherBtn.contains(ev.target)) return;
+    toggleRepoMenu(false);
   });
 
   els.refreshBtn.addEventListener('click', () => {
@@ -1630,8 +1822,12 @@
   });
 
   document.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape' && ui.lightbox) {
-      closeLightbox();
+    if (ev.key === 'Escape') {
+      if (ui.lightbox) {
+        closeLightbox();
+      } else if (ui.repoMenuOpen) {
+        toggleRepoMenu(false);
+      }
     }
   });
 

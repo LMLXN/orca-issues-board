@@ -588,6 +588,8 @@ export function buildDemoBoardSnapshot(settings: PluginSettings, nowMs: number):
   const issues = records.map((r) => r.summary)
   return {
     repo: settings.repo,
+    autoRepo: settings.repo,
+    isAutoManagedRepo: true,
     botName: settings.botName,
     settings,
     issues,

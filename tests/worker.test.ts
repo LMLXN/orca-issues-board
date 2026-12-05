@@ -6,6 +6,7 @@ import type {
   FocusWorkResult,
   IssueDetailPayload,
   IssueImageResult,
+  RepoListResult,
   TriggerSweepResult
 } from '../src/types'
 
@@ -436,5 +437,113 @@ test('worker resolves private GitHub issue images via body_html signed URL, cach
 
   assert.deepEqual(worker.refusals, [])
   await worker2.deactivate()
+  await worker.deactivate()
+})
+
+test('worker lists GitHub repos, switches viewed repo without cross-repo false match, and keeps auto-sweep on SakuraOS', async () => {
+  const otherRepoIssues = JSON.stringify([
+    {
+      number: 7,
+      title: '插件自身议题 #7',
+      body: '插件支持快速切仓库',
+      state: 'OPEN',
+      stateReason: null,
+      author: { login: 'LMLXN' },
+      labels: [],
+      createdAt: '2026-12-05T05:00:00Z',
+      updatedAt: '2026-12-05T06:00:00Z',
+      closedAt: null,
+      url: 'https://github.com/LMLXN/orca-issues-board/issues/7',
+      comments: []
+    }
+  ])
+
+  workerModule.__setDepsForTests({
+    now: () => 1796403300000,
+    execFile: async (cmd, args) => {
+      if (cmd === 'gh' && args[0] === 'repo' && args[1] === 'list') {
+        return {
+          stdout: JSON.stringify([
+            {
+              nameWithOwner: 'LMLXN/orca-issues-board',
+              description: 'Orca 议题看板插件',
+              isPrivate: true,
+              pushedAt: '2026-12-05T06:00:00Z'
+            },
+            {
+              nameWithOwner: 'LMLXN/sakura-os',
+              description: 'SakuraOS',
+              isPrivate: true,
+              pushedAt: '2026-12-05T02:00:00Z'
+            }
+          ]),
+          stderr: ''
+        }
+      }
+      if (cmd === 'gh' && args[0] === 'issue' && args[1] === 'list') {
+        const repoIdx = args.indexOf('-R')
+        const targetRepo = repoIdx >= 0 ? args[repoIdx + 1] : ''
+        if (targetRepo === 'LMLXN/orca-issues-board') {
+          return { stdout: otherRepoIssues, stderr: '' }
+        }
+        return { stdout: GH_LIST_JSON, stderr: '' }
+      }
+      if (cmd === 'orca' && args[0] === 'bot' && args[1] === 'item' && args[2] === 'list') {
+        return { stdout: ITEM_LIST_JSON, stderr: '' }
+      }
+      if (cmd === 'orca' && args[0] === 'bot' && args[1] === 'work' && args[2] === 'list') {
+        return { stdout: WORK_LIST_JSON, stderr: '' }
+      }
+      if (cmd === 'orca' && args[0] === 'automations' && args[1] === 'list') {
+        return { stdout: AUTOMATIONS_JSON, stderr: '' }
+      }
+      if (cmd === 'orca' && args[0] === 'automations' && args[1] === 'run') {
+        return { stdout: '{"ok":true}', stderr: '' }
+      }
+      return { stdout: '{}', stderr: '' }
+    }
+  })
+
+  const host = mockHost({
+    capabilities: ['storage:own', 'settings:own', 'workspace:read', 'agent:read'],
+    results: {
+      'statusBar.update': { ok: true },
+      'workspace.list': { workspaces: [], truncated: false },
+      'agents.list': { agents: [] }
+    }
+  })
+
+  const worker = await mountWorker(workerModule, { host })
+
+  const repoList = (await worker.request('issues.listRepos', { forceRefresh: true })) as RepoListResult
+  assert.equal(repoList.autoRepo, 'LMLXN/sakura-os')
+  assert.equal(repoList.activeRepo, 'LMLXN/sakura-os')
+  assert.equal(repoList.repos[0].nameWithOwner, 'LMLXN/sakura-os')
+  assert.equal(repoList.repos[0].isAutoManaged, true)
+  assert.equal(repoList.repos[1].nameWithOwner, 'LMLXN/orca-issues-board')
+  assert.equal(repoList.repos[1].isAutoManaged, false)
+
+  // Switch to another repo: should NOT match SakuraOS's #7 item, and autoRepo stays LMLXN/sakura-os
+  const switched = (await worker.request('issues.selectRepo', { repo: 'LMLXN/orca-issues-board' })) as BoardSnapshot
+  assert.equal(switched.repo, 'LMLXN/orca-issues-board')
+  assert.equal(switched.autoRepo, 'LMLXN/sakura-os')
+  assert.equal(switched.isAutoManagedRepo, false)
+  assert.equal(switched.issues.length, 1)
+  assert.equal(switched.issues[0].linked, null)
+  assert.equal(switched.issues[0].fusedStatus, 'open')
+
+  // Triggering sweep still targets SakuraOS automation
+  const sweep = (await worker.request('issues.triggerNow', {})) as TriggerSweepResult
+  assert.equal(sweep.ok, true)
+  assert.equal(sweep.automationId, AUTOMATION_ID)
+  assert.match(sweep.message, /LMLXN\/sakura-os/)
+
+  // Switch back to SakuraOS
+  const back = (await worker.request('issues.selectRepo', { repo: 'LMLXN/sakura-os' })) as BoardSnapshot
+  assert.equal(back.repo, 'LMLXN/sakura-os')
+  assert.equal(back.isAutoManagedRepo, true)
+  assert.equal(back.issues[0].fusedStatus, 'working')
+
+  assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })

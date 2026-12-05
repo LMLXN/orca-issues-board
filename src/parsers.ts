@@ -160,6 +160,36 @@ export function parseGhIssueDetailJson(raw: string): GitHubIssue | null {
   return normalizeGitHubIssue(parsed)
 }
 
+export interface ParsedGhRepoEntry {
+  nameWithOwner: string
+  description: string
+  isPrivate: boolean
+  updatedAt: string
+}
+
+export function parseGhReposJson(raw: string): ParsedGhRepoEntry[] {
+  const parsed = safeJsonParse(raw)
+  if (!Array.isArray(parsed)) return []
+  const out: ParsedGhRepoEntry[] = []
+  const seen = new Set<string>()
+  for (const row of parsed) {
+    const obj = asRecord(row)
+    if (!obj) continue
+    const nameWithOwner = asString(obj.nameWithOwner).trim()
+    if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(nameWithOwner)) continue
+    const key = nameWithOwner.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({
+      nameWithOwner,
+      description: truncateText(asString(obj.description), 120),
+      isPrivate: obj.isPrivate === true || asString(obj.visibility).toUpperCase() === 'PRIVATE',
+      updatedAt: asString(obj.pushedAt) || asString(obj.updatedAt)
+    })
+  }
+  return out
+}
+
 function parseOrcaItemQuestion(raw: unknown): OrcaItemQuestion | null {
   if (!raw) return null
   if (typeof raw === 'string' && raw.trim()) {

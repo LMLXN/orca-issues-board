@@ -8,6 +8,7 @@ import {
   isValidDispatchId,
   isValidIssueNumber,
   isValidItemRef,
+  isValidRepo,
   sanitizeRepo,
   type ExecFileRunner
 } from './cli'
@@ -32,8 +33,10 @@ import {
   parseGhHtmlImageUrls,
   parseGhIssueDetailJson,
   parseGhIssuesJson,
+  parseGhReposJson,
   parseWorkerReadPageJson,
   parseWorkerShowJson,
+  type ParsedGhRepoEntry,
   type RawWorkerReadPage
 } from './parsers'
 import {
@@ -43,6 +46,7 @@ import {
   type FocusTargetInfo,
   type FocusWorkResult,
   type GitHubIssue,
+  type GitHubRepoOption,
   type IssueDetailPayload,
   type IssueImageResult,
   type LiveAgentInfo,
@@ -53,11 +57,16 @@ import {
   type OrcaWorkEntry,
   type ParsedWorkerProcess,
   type PluginSettings,
+  type RepoListResult,
   type TriggerSweepResult,
   type WorkerRuntimeInfo
 } from './types'
 
 const CACHE_STORAGE_KEY = 'sakura.issues.cache.v1'
+const ACTIVE_REPO_STORAGE_KEY = 'sakura.issues.activeRepo.v1'
+const RECENT_REPOS_STORAGE_KEY = 'sakura.issues.recentRepos.v1'
+const REPO_LIST_CACHE_TTL_MS = 120_000
+const MAX_RECENT_REPOS = 10
 const PREFERRED_AUTOMATION_NAME = '每15分钟巡检并处理SakuraOS议题'
 const MAX_ITEM_PAGES = 4
 const MAX_WORKER_READ_PAGES = 5
@@ -239,7 +248,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   let disposed = false
   let pollTimer: ReturnType<typeof setInterval> | null = null
   let eventDebounceTimer: ReturnType<typeof setTimeout> | null = null
-  let inFlightRefresh: Promise<BoardSnapshot> | null = null
+  let inFlightRefresh: { repo: string; promise: Promise<BoardSnapshot> } | null = null
+  let refreshSeq = 0
   let lastEventRefreshMs = 0
   const disposables: Array<{ dispose(): void }> = []
 
@@ -251,19 +261,43 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     settings = { ...DEFAULT_SETTINGS }
   }
 
+  let activeRepo: string = settings.repo
+  let recentRepos: string[] = []
+  try {
+    const storedRepo = await orca.storage.get(ACTIVE_REPO_STORAGE_KEY)
+    if (typeof storedRepo === 'string' && isValidRepo(storedRepo)) {
+      activeRepo = storedRepo.trim()
+    }
+    const storedRecent = await orca.storage.get(RECENT_REPOS_STORAGE_KEY)
+    if (Array.isArray(storedRecent)) {
+      recentRepos = storedRecent
+        .filter((x): x is string => typeof x === 'string' && isValidRepo(x))
+        .map((x) => x.trim())
+        .slice(0, MAX_RECENT_REPOS)
+    }
+  } catch {
+    // Ignore storage read issues on startup
+  }
+
+  const isViewingAutoRepo = (repo = activeRepo): boolean =>
+    repo.trim().toLowerCase() === settings.repo.trim().toLowerCase()
+
   let cachedGitHubIssues: GitHubIssue[] = []
   let cachedItems: OrcaItemSummary[] = []
   let cachedWorks: OrcaWorkEntry[] = []
   let cachedAutomations: OrcaAutomationInfo[] = []
   let cachedLiveWorkspaces: LiveWorkspaceInfo[] = []
   let cachedLiveAgents: LiveAgentInfo[] = []
+  let cachedGhRepos: { repos: ParsedGhRepoEntry[]; fetchedAtMs: number } | null = null
 
   const imageDataCache = new Map<string, { base64: string; contentType: string; cachedAtMs: number }>()
   const signedUrlsCache = new Map<string, { urls: string[]; fetchedAtMs: number; includesComments: boolean }>()
   const signedUrlsInFlight = new Map<string, Promise<string[]>>()
 
   let snapshot: BoardSnapshot = {
-    repo: settings.repo,
+    repo: activeRepo,
+    autoRepo: settings.repo,
+    isAutoManagedRepo: isViewingAutoRepo(activeRepo),
     botName: settings.botName,
     settings,
     issues: [],
@@ -282,7 +316,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const stored = await orca.storage.get(CACHE_STORAGE_KEY)
     if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
       const rec = stored as unknown as Partial<BoardSnapshot>
-      if (rec.repo === settings.repo && Array.isArray(rec.issues)) {
+      if (rec.repo === activeRepo && Array.isArray(rec.issues)) {
         snapshot = {
           ...snapshot,
           issues: rec.issues,
@@ -296,6 +330,16 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
   } catch {
     // Ignore cache read issues on startup
+  }
+
+  async function persistRepoSelection(): Promise<void> {
+    if (disposed) return
+    try {
+      await orca.storage.set(ACTIVE_REPO_STORAGE_KEY, activeRepo)
+      await orca.storage.set(RECENT_REPOS_STORAGE_KEY, recentRepos as unknown as JsonValue)
+    } catch {
+      // Ignore storage write issues
+    }
   }
 
   async function persistSnapshot(): Promise<void> {
@@ -455,14 +499,157 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     return parseAutomationsJson(res.stdout)
   }
 
+  async function fetchGitHubRepos(): Promise<ParsedGhRepoEntry[]> {
+    const res = await deps.execFile(
+      'gh',
+      ['repo', 'list', '--limit', '30', '--json', 'nameWithOwner,description,isPrivate,updatedAt,pushedAt'],
+      { timeoutMs: 20_000 }
+    )
+    return parseGhReposJson(res.stdout)
+  }
+
+  async function listRepos(forceRefresh = false, demo = false): Promise<RepoListResult> {
+    if (demo) {
+      return {
+        repos: [
+          {
+            nameWithOwner: settings.repo,
+            description: '当前项目自动处理仓库（示例预览）',
+            isPrivate: true,
+            updatedAt: new Date(deps.now()).toISOString(),
+            isAutoManaged: true,
+            isCustom: false
+          },
+          {
+            nameWithOwner: 'LMLXN/orca-issues-board',
+            description: 'Orca 侧栏 GitHub 议题看板插件（示例）',
+            isPrivate: true,
+            updatedAt: new Date(deps.now() - 3600_000).toISOString(),
+            isAutoManaged: false,
+            isCustom: false
+          }
+        ],
+        activeRepo: settings.repo,
+        autoRepo: settings.repo,
+        error: null
+      }
+    }
+
+    let ghRepos: ParsedGhRepoEntry[] = cachedGhRepos?.repos ?? []
+    let error: string | null = null
+    const nowMs = deps.now()
+    if (forceRefresh || !cachedGhRepos || nowMs - cachedGhRepos.fetchedAtMs >= REPO_LIST_CACHE_TTL_MS) {
+      try {
+        ghRepos = await fetchGitHubRepos()
+        cachedGhRepos = { repos: ghRepos, fetchedAtMs: deps.now() }
+      } catch (err) {
+        error = err instanceof Error ? err.message : '读取 GitHub 仓库列表失败'
+      }
+    }
+
+    const byKey = new Map<string, GitHubRepoOption>()
+    for (const r of ghRepos) {
+      byKey.set(r.nameWithOwner.toLowerCase(), {
+        nameWithOwner: r.nameWithOwner,
+        description: r.description,
+        isPrivate: r.isPrivate,
+        updatedAt: r.updatedAt,
+        isAutoManaged: r.nameWithOwner.toLowerCase() === settings.repo.toLowerCase(),
+        isCustom: false
+      })
+    }
+
+    const ensureOption = (repoName: string, isCustom: boolean): void => {
+      if (!isValidRepo(repoName)) return
+      const key = repoName.toLowerCase()
+      const existing = byKey.get(key)
+      if (existing) {
+        if (key === settings.repo.toLowerCase()) existing.isAutoManaged = true
+        return
+      }
+      byKey.set(key, {
+        nameWithOwner: repoName,
+        description: '',
+        isPrivate: false,
+        updatedAt: '',
+        isAutoManaged: key === settings.repo.toLowerCase(),
+        isCustom
+      })
+    }
+
+    ensureOption(settings.repo, false)
+    ensureOption(activeRepo, true)
+    for (const recent of recentRepos) ensureOption(recent, true)
+
+    const repos = Array.from(byKey.values()).sort((a, b) => {
+      if (a.isAutoManaged !== b.isAutoManaged) return a.isAutoManaged ? -1 : 1
+      const aActive = a.nameWithOwner.toLowerCase() === activeRepo.toLowerCase()
+      const bActive = b.nameWithOwner.toLowerCase() === activeRepo.toLowerCase()
+      if (aActive !== bActive) return aActive ? -1 : 1
+      const tsA = Date.parse(a.updatedAt) || 0
+      const tsB = Date.parse(b.updatedAt) || 0
+      if (tsB !== tsA) return tsB - tsA
+      return a.nameWithOwner.localeCompare(b.nameWithOwner)
+    })
+
+    return { repos, activeRepo, autoRepo: settings.repo, error }
+  }
+
+  async function selectRepo(rawRepo: string, demo = false): Promise<BoardSnapshot> {
+    if (demo) {
+      return buildDemoBoardSnapshot(settings, deps.now())
+    }
+    const trimmed = typeof rawRepo === 'string' ? rawRepo.trim() : ''
+    if (!isValidRepo(trimmed)) {
+      throw new Error('仓库名称格式不正确，请使用 owner/repo 格式（例如 LMLXN/sakura-os）')
+    }
+
+    const changed = trimmed.toLowerCase() !== activeRepo.toLowerCase()
+    activeRepo = trimmed
+    if (trimmed.toLowerCase() !== settings.repo.toLowerCase()) {
+      recentRepos = [trimmed, ...recentRepos.filter((r) => r.toLowerCase() !== trimmed.toLowerCase())].slice(
+        0,
+        MAX_RECENT_REPOS
+      )
+    }
+    await persistRepoSelection()
+
+    if (changed) {
+      cachedGitHubIssues = []
+      snapshot = {
+        ...snapshot,
+        repo: activeRepo,
+        autoRepo: settings.repo,
+        isAutoManagedRepo: isViewingAutoRepo(activeRepo),
+        issues: [],
+        counts: computeBoardCounts([]),
+        lastSyncedAtMs: null,
+        syncing: true,
+        error: null,
+        cliWarnings: [],
+        isDemo: false
+      }
+      broadcastSnapshot()
+    }
+    return refreshBoard()
+  }
+
   async function refreshBoard(): Promise<BoardSnapshot> {
     if (disposed) return snapshot
-    if (inFlightRefresh) return inFlightRefresh
+    const targetRepo = activeRepo
+    if (inFlightRefresh && inFlightRefresh.repo.toLowerCase() === targetRepo.toLowerCase()) {
+      return inFlightRefresh.promise
+    }
+
+    const mySeq = ++refreshSeq
+    const targetIsAuto = isViewingAutoRepo(targetRepo)
 
     const run = (async (): Promise<BoardSnapshot> => {
       snapshot = {
         ...snapshot,
-        repo: settings.repo,
+        repo: targetRepo,
+        autoRepo: settings.repo,
+        isAutoManagedRepo: targetIsAuto,
         botName: settings.botName,
         settings,
         syncing: true,
@@ -472,12 +659,16 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
       const cliWarnings: string[] = []
       const [ghRes, itemsRes, worksRes, autoRes, liveRes] = await Promise.allSettled([
-        fetchGitHubIssues(settings.repo),
+        fetchGitHubIssues(targetRepo),
         fetchOrcaItems(settings.botName),
         fetchOrcaWorks(settings.botName),
         fetchAutomations(),
         readLiveHostState()
       ])
+
+      if (disposed || mySeq !== refreshSeq) {
+        return snapshot
+      }
 
       if (itemsRes.status === 'fulfilled') {
         cachedItems = itemsRes.value
@@ -500,13 +691,17 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         cachedLiveAgents = liveRes.value.agents
       }
 
+      // Auto-sweep automation is always anchored to settings.repo (the auto-managed project)
       const sweepAuto = pickSweepAutomation(cachedAutomations, settings.repo)
 
       if (ghRes.status === 'rejected') {
         const errMsg = ghRes.reason instanceof Error ? ghRes.reason.message : '读取 GitHub 议题失败'
-        orca.log(`[sakura-issues-board] gh issue list failed: ${errMsg}`)
+        orca.log(`[sakura-issues-board] gh issue list (${targetRepo}) failed: ${errMsg}`)
         snapshot = {
           ...snapshot,
+          repo: targetRepo,
+          autoRepo: settings.repo,
+          isAutoManagedRepo: targetIsAuto,
           syncing: false,
           error: errMsg,
           cliWarnings,
@@ -520,15 +715,18 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       cachedGitHubIssues = ghRes.value
       const fused = buildFusedIssues(
         cachedGitHubIssues,
-        settings.repo,
+        targetRepo,
         cachedItems,
         cachedWorks,
         cachedLiveAgents,
-        cachedLiveWorkspaces
+        cachedLiveWorkspaces,
+        targetIsAuto
       )
 
       snapshot = {
-        repo: settings.repo,
+        repo: targetRepo,
+        autoRepo: settings.repo,
+        isAutoManagedRepo: targetIsAuto,
         botName: settings.botName,
         settings,
         issues: fused,
@@ -546,10 +744,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       broadcastSnapshot()
       return snapshot
     })().finally(() => {
-      if (inFlightRefresh === run) inFlightRefresh = null
+      if (inFlightRefresh && inFlightRefresh.promise === run) inFlightRefresh = null
     })
 
-    inFlightRefresh = run
+    inFlightRefresh = { repo: targetRepo, promise: run }
     return run
   }
 
@@ -664,6 +862,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       await refreshBoard()
     }
 
+    const targetRepo = activeRepo
+    const targetIsAuto = isViewingAutoRepo(targetRepo)
+
     // Fetch fresh single-issue detail with full comments from GitHub
     let issue = cachedGitHubIssues.find((i) => i.number === issueNumber) ?? null
     try {
@@ -674,7 +875,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
           'view',
           String(issueNumber),
           '-R',
-          settings.repo,
+          targetRepo,
           '--json',
           'number,title,body,state,stateReason,author,labels,createdAt,updatedAt,closedAt,url,comments'
         ],
@@ -690,10 +891,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
 
     if (!issue) {
-      throw new Error(`未在仓库 ${settings.repo} 中找到议题 #${issueNumber}`)
+      throw new Error(`未在仓库 ${targetRepo} 中找到议题 #${issueNumber}`)
     }
 
-    const match = matchIssueToOrca(issue, settings.repo, cachedItems, cachedWorks)
+    const match = matchIssueToOrca(issue, targetRepo, cachedItems, cachedWorks, targetIsAuto)
     const fusedStatus = computeFusedStatus(issue, match, cachedLiveAgents)
 
     let itemDetail: OrcaItemDetail | null = null
@@ -953,11 +1154,14 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
     try {
       await deps.execFile('orca', ['automations', 'run', target.id, '--json'], { timeoutMs: 15_000 })
+      const scopeHint = isViewingAutoRepo()
+        ? ''
+        : `（自动修改仅针对当前项目仓库 ${settings.repo}）`
       return {
         ok: true,
         automationId: target.id,
         automationName: target.name,
-        message: `已触发「${target.name}」，Antigravity 将很快接单处理并同步状态`
+        message: `已触发「${target.name}」${scopeHint}，Antigravity 将很快接单处理并同步状态`
       }
     } catch (err) {
       return {
@@ -999,7 +1203,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       }
     }
 
-    const args = ['issue', 'close', String(input.number), '-R', settings.repo, '--reason', 'completed']
+    const targetRepo = activeRepo
+    const args = ['issue', 'close', String(input.number), '-R', targetRepo, '--reason', 'completed']
     const trimmedComment = typeof input.comment === 'string' ? input.comment.trim() : ''
     if (trimmedComment) {
       args.push('--comment', trimmedComment.slice(0, 4000))
@@ -1024,10 +1229,11 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   }
 
   async function resolveSignedImageUrlsForIssue(
+    repo: string,
     issueNumber: number,
     includeComments: boolean
   ): Promise<string[]> {
-    const cacheKey = `${settings.repo}#${issueNumber}`
+    const cacheKey = `${repo}#${issueNumber}`
     const nowMs = deps.now()
     const cached = signedUrlsCache.get(cacheKey)
     if (cached && nowMs - cached.fetchedAtMs < SIGNED_URL_CACHE_TTL_MS && (!includeComments || cached.includesComments)) {
@@ -1047,7 +1253,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
             'gh',
             [
               'api',
-              `repos/${settings.repo}/issues/${issueNumber}`,
+              `repos/${repo}/issues/${issueNumber}`,
               '-H',
               'Accept: application/vnd.github.full+json'
             ],
@@ -1065,7 +1271,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
             'gh',
             [
               'api',
-              `repos/${settings.repo}/issues/${issueNumber}/comments`,
+              `repos/${repo}/issues/${issueNumber}/comments`,
               '-H',
               'Accept: application/vnd.github.full+json'
             ],
@@ -1144,7 +1350,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       return { ok: false, dataUrl: null, contentType: null, error: '图片地址不受支持或存在安全限制' }
     }
 
-    const cacheKey = `${settings.repo}#${input.number}:${rawUrl}`
+    const targetRepo = activeRepo
+    const cacheKey = `${targetRepo}#${input.number}:${rawUrl}`
     const nowMs = deps.now()
     const hit = imageDataCache.get(cacheKey)
     if (hit && nowMs - hit.cachedAtMs < IMAGE_CACHE_TTL_MS) {
@@ -1185,10 +1392,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         if (!('retryWithSigned' in direct)) return direct
       }
 
-      let signedList = await resolveSignedImageUrlsForIssue(input.number, false)
+      let signedList = await resolveSignedImageUrlsForIssue(targetRepo, input.number, false)
       let signedUrl = matchSignedImageUrl(rawUrl, signedList)
       if (!signedUrl) {
-        signedList = await resolveSignedImageUrlsForIssue(input.number, true)
+        signedList = await resolveSignedImageUrlsForIssue(targetRepo, input.number, true)
         signedUrl = matchSignedImageUrl(rawUrl, signedList)
       }
       if (!signedUrl) {
@@ -1202,8 +1409,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       const signedResult = await tryDownload(signedUrl)
       if ('retryWithSigned' in signedResult) {
         // Cached signed URL may have expired; invalidate once and retry fresh
-        signedUrlsCache.delete(`${settings.repo}#${input.number}`)
-        const refreshedList = await resolveSignedImageUrlsForIssue(input.number, true)
+        signedUrlsCache.delete(`${targetRepo}#${input.number}`)
+        const refreshedList = await resolveSignedImageUrlsForIssue(targetRepo, input.number, true)
         const refreshedUrl = matchSignedImageUrl(rawUrl, refreshedList)
         if (!refreshedUrl) {
           return { ok: false, dataUrl: null, contentType: null, error: '图片签名已过期，请点击重试' }
@@ -1299,6 +1506,18 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     })
   )
 
+  disposables.push(
+    orca.panels.handle('issues.listRepos', async (input) => {
+      return listRepos(input?.forceRefresh === true, input?.demo === true)
+    })
+  )
+
+  disposables.push(
+    orca.panels.handle('issues.selectRepo', async (input) => {
+      return selectRepo(input.repo, input.demo === true)
+    })
+  )
+
   // React to agent status changes with conservative debounce
   disposables.push(
     orca.events.on('agent.status.changed', () => {
@@ -1323,11 +1542,23 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       try {
         const rawNext = (await orca.settings.get()) as Record<string, unknown>
         const next = sanitizeSettings(rawNext)
-        const changedRepoOrBot = next.repo !== settings.repo || next.botName !== settings.botName
+        const changedAutoRepo = next.repo !== settings.repo
+        const changedBot = next.botName !== settings.botName
         settings = next
-        snapshot = { ...snapshot, repo: settings.repo, botName: settings.botName, settings }
+        if (changedAutoRepo) {
+          activeRepo = settings.repo
+          await persistRepoSelection()
+        }
+        snapshot = {
+          ...snapshot,
+          repo: activeRepo,
+          autoRepo: settings.repo,
+          isAutoManagedRepo: isViewingAutoRepo(activeRepo),
+          botName: settings.botName,
+          settings
+        }
         reschedulePoll()
-        if (changedRepoOrBot) {
+        if (changedAutoRepo || changedBot) {
           await refreshBoard()
         } else {
           broadcastSnapshot()

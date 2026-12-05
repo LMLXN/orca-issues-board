@@ -22,6 +22,22 @@ export interface GitHubLabel {
   description: string
 }
 
+export interface GitHubRepoOption {
+  nameWithOwner: string
+  description: string
+  isPrivate: boolean
+  updatedAt: string
+  isAutoManaged: boolean
+  isCustom: boolean
+}
+
+export interface RepoListResult {
+  repos: GitHubRepoOption[]
+  activeRepo: string
+  autoRepo: string
+  error: string | null
+}
+
 export interface GitHubComment {
   id: string
   author: string
@@ -248,6 +264,8 @@ export interface BoardCounts {
 
 export interface BoardSnapshot {
   repo: string
+  autoRepo: string
+  isAutoManagedRepo: boolean
   botName: string
   settings: PluginSettings
   issues: FusedIssueSummary[]
@@ -354,6 +372,14 @@ declare module 'orca' {
     'issues.getImage': {
       input: { number: number; url: string; chunkIndex?: number; demo?: boolean }
       output: IssueImageResult
+    }
+    'issues.listRepos': {
+      input: { forceRefresh?: boolean; demo?: boolean } | undefined
+      output: RepoListResult
+    }
+    'issues.selectRepo': {
+      input: { repo: string; demo?: boolean }
+      output: BoardSnapshot
     }
   }
   interface PluginPanelEvents {
